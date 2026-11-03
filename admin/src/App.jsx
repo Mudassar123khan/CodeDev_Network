@@ -10,6 +10,7 @@ import ContestsManage from './Pages/Contests/ContestsManage';
 import InterviewsManage from './Pages/Interviews/InterviewsManage';
 import MessagesManage from './Pages/Messages/MessagesManage';
 import PlacementsManage from './Pages/Placements/PlacementsManage';
+import BroadcastManage from './Pages/Broadcast/BroadcastManage';
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 
@@ -32,6 +33,7 @@ function App() {
         <Route path="/admin/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>}>
           <Route index element={<Navigate to="users" />} />
           <Route path="users" element={<UsersManage />} />
+          <Route path="broadcast" element={<BroadcastManage />} />
           <Route path="problems" element={<ProblemsManage />} />
           <Route path="contests" element={<ContestsManage />} />
           <Route path="interviews" element={<InterviewsManage />} />
@@ -45,4 +47,4 @@ function App() {
   )
 }
 
-export default App
+export default App;

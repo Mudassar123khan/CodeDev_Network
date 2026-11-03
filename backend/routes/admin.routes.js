@@ -10,7 +10,9 @@ import {
   syncAllUsers,
   getAllInterviewsAdmin,
   deleteInterviewAdmin,
-  updateInterviewOutcomeAdmin
+  updateInterviewOutcomeAdmin,
+  broadcastEmail,
+  getBroadcastPreview
 } from '../controllers/admin.controller.js';
 import {
   getAllPlacementStatsAdmin,
@@ -48,5 +50,9 @@ router.delete('/placements/:id', deletePlacementStat);
 // Sync Routes
 router.post('/users/sync-all', syncAllUsers);
 router.post('/users/:id/sync', syncSpecificUser);
+
+// Broadcast Email Routes
+router.post('/broadcast-email', broadcastEmail);
+router.post('/broadcast-preview', getBroadcastPreview);
 
 export default router;

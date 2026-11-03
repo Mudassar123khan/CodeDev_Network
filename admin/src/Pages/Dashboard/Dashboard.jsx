@@ -30,6 +30,12 @@ export default function Dashboard() {
             Manage Users
           </NavLink>
           <NavLink 
+            to="/admin/dashboard/broadcast" 
+            className={({ isActive }) => (isActive ? 'sidebar-link active' : 'sidebar-link')}
+          >
+            Broadcast Emails
+          </NavLink>
+          <NavLink 
             to="/admin/dashboard/problems" 
             className={({ isActive }) => (isActive ? 'sidebar-link active' : 'sidebar-link')}
           >

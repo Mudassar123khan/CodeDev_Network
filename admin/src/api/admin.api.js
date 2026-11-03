@@ -122,3 +122,12 @@ export const recalculatePlacement = async (url, token, program = "B.Tech") => {
 };
 
 
+
+// Broadcast Email Admin Logic
+export const broadcastEmailApi = async (url, token, data) => {
+  return await axios.post(`${url}/admin/broadcast-email`, data, getHeaders(token));
+};
+
+export const getBroadcastPreviewApi = async (url, token, data) => {
+  return await axios.post(`${url}/admin/broadcast-preview`, data, getHeaders(token));
+};

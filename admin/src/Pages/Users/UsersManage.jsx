@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { getAllUsers, deleteUser, createUser, updateUser, syncAllUsersApi, syncSingleUser } from '../../api/admin.api';
 import { Context } from '../../context/AuthContext';
 import { toast } from 'react-toastify';
@@ -6,8 +7,12 @@ import './Manage.css';
 
 export default function UsersManage() {
   const { url, token } = useContext(Context);
+  const navigate = useNavigate();
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  // User Selection State for Broadcast
+  const [selectedUserEmails, setSelectedUserEmails] = useState([]);
 
   // Edit/Create Modal State
   const [showModal, setShowModal] = useState(false);
@@ -112,6 +117,30 @@ export default function UsersManage() {
     }
   };
 
+  // Selection handlers
+  const handleToggleSelectUser = (email) => {
+    if (!email) return;
+    setSelectedUserEmails((prev) =>
+      prev.includes(email) ? prev.filter((e) => e !== email) : [...prev, email]
+    );
+  };
+
+  const handleToggleSelectAll = () => {
+    if (selectedUserEmails.length === users.length) {
+      setSelectedUserEmails([]);
+    } else {
+      setSelectedUserEmails(users.map((u) => u.email).filter(Boolean));
+    }
+  };
+
+  const handleNavigateToBroadcast = () => {
+    navigate('/admin/dashboard/broadcast', {
+      state: {
+        selectedEmails: selectedUserEmails,
+      },
+    });
+  };
+
   const handleFormChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
@@ -149,13 +178,35 @@ export default function UsersManage() {
     }
   };
 
+  const allSelected = users.length > 0 && selectedUserEmails.length === users.length;
+
   return (
     <div className="manage-container">
       <div className="manage-header">
         <h2>Manage Users</h2>
-        <div>
-          <button className="secondary-btn" onClick={handleSyncAll} style={{ marginRight: '10px' }}>Sync All Users</button>
-          <button className="primary-btn" onClick={openCreateModal}>+ Add User</button>
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {selectedUserEmails.length > 0 ? (
+            <button
+              className="primary-btn"
+              style={{ backgroundColor: '#0f172a' }}
+              onClick={handleNavigateToBroadcast}
+            >
+              Email Selected ({selectedUserEmails.length})
+            </button>
+          ) : (
+            <button
+              className="secondary-btn"
+              onClick={handleNavigateToBroadcast}
+            >
+              Broadcast Email
+            </button>
+          )}
+          <button className="secondary-btn" onClick={handleSyncAll}>
+            Sync All Users
+          </button>
+          <button className="primary-btn" onClick={openCreateModal}>
+            + Add User
+          </button>
         </div>
       </div>
 
@@ -166,6 +217,14 @@ export default function UsersManage() {
           <table className="data-table">
             <thead>
               <tr>
+                <th style={{ width: '40px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={handleToggleSelectAll}
+                    title="Select/Deselect All Users"
+                  />
+                </th>
                 <th>Username</th>
                 <th>Email</th>
                 <th>Role</th>
@@ -176,38 +235,51 @@ export default function UsersManage() {
               </tr>
             </thead>
             <tbody>
-              {users.map(user => (
-                <tr key={user._id}>
-                  <td>
-                    <div><strong>{user.username}</strong></div>
-                    {user.platforms && (
-                      <div className="user-platforms-sub">
-                        {user.platforms.leetcode && <span className="platform-tag lc">LC: {user.platforms.leetcode}</span>}
-                        {user.platforms.codeforces && <span className="platform-tag cf">CF: {user.platforms.codeforces}</span>}
-                        {user.platforms.codechef && <span className="platform-tag cc">CC: {user.platforms.codechef}</span>}
-                        {user.platforms.gfg && <span className="platform-tag gfg">GFG: {user.platforms.gfg}</span>}
-                      </div>
-                    )}
-                  </td>
-                  <td>{user.email}</td>
-                  <td>
-                    <span className={`badge ${user.role === 'admin' ? 'admin' : 'user'}`}>
-                      {user.role}
-                    </span>
-                  </td>
-                  <td>{user.branch || 'None'}</td>
-                  <td>{user.graduationYear || 'None'}</td>
-                  <td>{new Date(user.createdAt).toLocaleDateString()}</td>
-                  <td>
-                    <button className="action-btn edit" onClick={() => openEditModal(user)}>Edit</button>
-                    <button className="action-btn delete" onClick={() => handleDelete(user._id)}>Delete</button>
-                    <button className="action-btn" style={{ color: '#16a34a' }} onClick={() => handleSyncSingle(user)}>Sync</button>
-                  </td>
-                </tr>
-              ))}
+              {users.map((user) => {
+                const isSelected = selectedUserEmails.includes(user.email);
+                return (
+                  <tr
+                    key={user._id}
+                    style={{ backgroundColor: isSelected ? '#fffbeb' : undefined }}
+                  >
+                    <td style={{ textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => handleToggleSelectUser(user.email)}
+                      />
+                    </td>
+                    <td>
+                      <div><strong>{user.username}</strong></div>
+                      {user.platforms && (
+                        <div className="user-platforms-sub">
+                          {user.platforms.leetcode && <span className="platform-tag lc">LC: {user.platforms.leetcode}</span>}
+                          {user.platforms.codeforces && <span className="platform-tag cf">CF: {user.platforms.codeforces}</span>}
+                          {user.platforms.codechef && <span className="platform-tag cc">CC: {user.platforms.codechef}</span>}
+                          {user.platforms.gfg && <span className="platform-tag gfg">GFG: {user.platforms.gfg}</span>}
+                        </div>
+                      )}
+                    </td>
+                    <td>{user.email}</td>
+                    <td>
+                      <span className={`badge ${user.role === 'admin' ? 'admin' : 'user'}`}>
+                        {user.role}
+                      </span>
+                    </td>
+                    <td>{user.branch || 'None'}</td>
+                    <td>{user.graduationYear || 'None'}</td>
+                    <td>{new Date(user.createdAt).toLocaleDateString()}</td>
+                    <td>
+                      <button className="action-btn edit" onClick={() => openEditModal(user)}>Edit</button>
+                      <button className="action-btn delete" onClick={() => handleDelete(user._id)}>Delete</button>
+                      <button className="action-btn" style={{ color: '#16a34a' }} onClick={() => handleSyncSingle(user)}>Sync</button>
+                    </td>
+                  </tr>
+                );
+              })}
               {users.length === 0 && (
                 <tr>
-                  <td colSpan="6" style={{ textAlign: 'center' }}>No users found.</td>
+                  <td colSpan="8" style={{ textAlign: 'center' }}>No users found.</td>
                 </tr>
               )}
             </tbody>

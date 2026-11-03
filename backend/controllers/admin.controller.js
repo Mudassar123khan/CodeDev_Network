@@ -8,7 +8,14 @@ import Scoreboard from "../models/Scoreboard.js";
 import InterviewExperience from "../models/InterviewExperience.js";
 import Contest from "../models/Contest.js";
 import { clearCacheByPrefix } from "../services/cache.service.js";
-import { sendWelcomeEmail } from "../services/mail.service.js";
+import { 
+  sendWelcomeEmail,
+  broadcastEmailBatch 
+} from "../services/mail.service.js";
+import {
+  getInterviewExperienceEmailTemplate,
+  getProfileSyncedEmailTemplate
+} from "../templates/emails/index.js";
 
 // Get all users
 export const getAllUsers = async (req, res) => {
@@ -232,3 +239,163 @@ export const updateInterviewOutcomeAdmin = async (req, res) => {
     }
 };
 
+// Broadcast email to all or selected platform users (Admin only)
+export const broadcastEmail = async (req, res) => {
+    try {
+        const {
+            type = "interview", // 'interview' | 'profile_synced' | 'custom'
+            target = "all", // 'all' | 'selected'
+            recipientEmails = [], // Array of recipient emails when target === 'selected'
+            customSubject = "",
+            customMessage = "",
+            templateData = {}
+        } = req.body;
+
+        if (!["interview", "profile_synced", "custom"].includes(type)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid email type. Must be 'interview', 'profile_synced', or 'custom'."
+            });
+        }
+
+        let recipients = [];
+
+        if (target === "all") {
+            const users = await User.find({ email: { $exists: true, $ne: "" } })
+                .select("username email")
+                .lean();
+
+            if (!users || users.length === 0) {
+                return res.status(404).json({
+                    success: false,
+                    message: "No users found with valid email addresses."
+                });
+            }
+
+            recipients = users.map(u => ({
+                email: u.email,
+                username: u.username
+            }));
+        } else if (target === "selected") {
+            if (!Array.isArray(recipientEmails) || recipientEmails.length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "At least one recipient email is required when target is 'selected'."
+                });
+            }
+
+            // Clean emails
+            const cleanEmails = recipientEmails
+                .map(e => (typeof e === "string" ? e.trim().toLowerCase() : ""))
+                .filter(e => e.includes("@"));
+
+            if (cleanEmails.length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "No valid recipient email addresses provided."
+                });
+            }
+
+            // Look up existing users to personalize usernames
+            const matchedUsers = await User.find({ email: { $in: cleanEmails } })
+                .select("username email")
+                .lean();
+
+            const userMap = new Map();
+            matchedUsers.forEach(u => {
+                if (u.email) userMap.set(u.email.toLowerCase(), u.username);
+            });
+
+            recipients = cleanEmails.map(email => ({
+                email,
+                username: userMap.get(email) || email.split("@")[0] || "Developer"
+            }));
+        } else {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid target. Must be 'all' or 'selected'."
+            });
+        }
+
+        console.log(`[Admin:Broadcast] Initiating broadcast: type=${type}, target=${target}, count=${recipients.length}`);
+
+        const results = await broadcastEmailBatch({
+            recipients,
+            type,
+            templateData,
+            customSubject,
+            customMessage
+        });
+
+        res.status(200).json({
+            success: true,
+            message: `Email broadcast completed: ${results.sentCount} sent, ${results.failedCount} failed out of ${results.total}.`,
+            data: results
+        });
+    } catch (err) {
+        console.error("Error in admin broadcastEmail:", err);
+        res.status(500).json({
+            success: false,
+            message: err.message || "Internal server error broadcasting emails"
+        });
+    }
+};
+
+// Generate an email preview for the admin UI
+export const getBroadcastPreview = async (req, res) => {
+    try {
+        const {
+            type = "interview",
+            customSubject = "",
+            customMessage = "",
+            templateData = {},
+            previewUsername = "Developer"
+        } = req.body;
+
+        const clientUrl = (process.env.CLIENT_URL || "https://codedev-network-jmi.onrender.com").replace(/\/$/, "");
+
+        let result;
+        if (type === "interview") {
+            result = getInterviewExperienceEmailTemplate({
+                username: previewUsername,
+                clientUrl,
+                ...templateData,
+                customMessage
+            });
+        } else if (type === "profile_synced") {
+            result = getProfileSyncedEmailTemplate({
+                username: previewUsername,
+                clientUrl,
+                ...templateData,
+                customMessage
+            });
+        } else {
+            result = {
+                subject: customSubject || "Announcement from CodeDev Network",
+                text: customMessage || `Hi ${previewUsername},\n\nAnnouncement from CodeDev Network.`,
+                html: templateData.html || `
+                    <div style="font-family: sans-serif; max-width: 600px; padding: 24px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                      <h2 style="color: #ffa116; margin-top: 0;">CodeDev Network</h2>
+                      <p>Hi <strong>${previewUsername}</strong>,</p>
+                      <div style="margin: 16px 0; line-height: 1.6;">${customMessage || "No message content."}</div>
+                    </div>
+                `
+            };
+        }
+
+        if (customSubject) {
+            result.subject = customSubject;
+        }
+
+        res.status(200).json({
+            success: true,
+            data: result
+        });
+    } catch (err) {
+        console.error("Error generating broadcast preview:", err);
+        res.status(500).json({
+            success: false,
+            message: err.message || "Failed to generate preview"
+        });
+    }
+};
