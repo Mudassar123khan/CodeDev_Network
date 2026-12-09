@@ -52,9 +52,10 @@
 }
 
 .register-form .primary-btn {
-  margin-top: 10px;
-  padding: 12px;
-  font-size: 16px;
+  margin-top: 8px;
+  padding: 10px 16px;
+  font-size: 14.5px;
+  line-height: 1.25;
   font-weight: 600;
   color: #ffffff;
   background-color: #FFA116;
@@ -63,6 +64,7 @@
   cursor: pointer;
   transition: background-color 0.2s ease;
   width: 100%;
+  white-space: nowrap;
 }
 
 .register-form .primary-btn:hover {
@@ -72,16 +74,25 @@
 .button-group {
   display: flex;
   gap: 10px;
-  margin-top: 10px;
+  margin-top: 8px;
+  align-items: center;
 }
 
 .button-group .primary-btn {
   margin-top: 0;
+  flex: 1.6;
+  width: auto;
+}
+
+.button-group .secondary-btn {
+  flex: 1;
+  width: auto;
 }
 
 .register-form .secondary-btn {
-  padding: 12px;
-  font-size: 16px;
+  padding: 10px 16px;
+  font-size: 14.5px;
+  line-height: 1.25;
   font-weight: 600;
   color: #6b7280;
   background-color: transparent;
@@ -90,6 +101,7 @@
   cursor: pointer;
   transition: all 0.2s ease;
   width: 100%;
+  white-space: nowrap;
 }
 
 .register-form .secondary-btn:hover {
@@ -269,3 +281,93 @@
 .signup-avatar-remove:hover {
   background: #fee2e2;
 }
+
+
+/* =========================
+   EMAIL VERIFICATION STEP
+========================= */
+.signup-steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: -4px;
+}
+
+.signup-step-bar {
+  height: 4px;
+  border-radius: 999px;
+  background-color: #e5e7eb;
+  transition: background-color 0.25s ease;
+}
+
+.signup-step-bar.active {
+  background-color: #FFA116;
+}
+
+.verify-header {
+  text-align: center;
+}
+
+.verify-subtitle {
+  margin: 6px 0 0 0;
+  font-size: 13.5px;
+  color: #6b7280;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.otp-input-wrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.register-form .otp-input {
+  text-align: center;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 10px;
+  padding: 14px 16px;
+  padding-left: 26px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #111827;
+}
+
+.verify-expiry-note {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.resend-row {
+  text-align: center;
+  font-size: 13.5px;
+}
+
+.resend-cooldown {
+  color: #6b7280;
+}
+
+.resend-btn {
+  background: none;
+  border: none;
+  color: #FFA116;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+
+.resend-btn:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.resend-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.register-form .primary-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}

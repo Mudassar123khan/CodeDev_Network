@@ -1,5 +1,17 @@
 import axios from 'axios';
 
+// function to call the send-verification-code api
+const sendVerificationCode = async (data, url) => {
+    const response = await axios.post(`${url}/auth/send-verification-code`, data);
+    return response;
+};
+
+// function to call the verify-email-code api
+const verifyEmailCode = async (data, url) => {
+    const response = await axios.post(`${url}/auth/verify-email-code`, data);
+    return response;
+};
+
 // function to call the register api
 const register = async (data, url) => {
     const response = await axios.post(`${url}/auth/register`, data);
@@ -25,4 +37,4 @@ const resetPassword = async (token, password, url) => {
     return response;
 };
 
-export { register, login, forgotPassword, resetPassword };
+export { sendVerificationCode, verifyEmailCode, register, login, forgotPassword, resetPassword };

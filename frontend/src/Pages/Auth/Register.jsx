@@ -1,6 +1,6 @@
 import "./Register.css";
-import { register } from "../../api/auth.api";
-import { useState, useContext } from "react";
+import { register, sendVerificationCode } from "../../api/auth.api";
+import { useState, useContext, useEffect } from "react";
 import { Context } from "../../context/AuthContext";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
@@ -11,7 +11,13 @@ export default function Register() {
 
   const [step, setStep] = useState(1);
   const [showHelp, setShowHelp] = useState(false);
+  const [isSendingCode, setIsSendingCode] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Email verification state
+  const [verificationCode, setVerificationCode] = useState("");
+  const [codeSentForEmail, setCodeSentForEmail] = useState("");
+  const [resendCooldown, setResendCooldown] = useState(0);
 
   // Profile image upload state
   const [profileImageFile, setProfileImageFile] = useState(null);
@@ -30,6 +36,14 @@ export default function Register() {
       gfg: "",
     },
   });
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
   const onChangeHandler = (e) => {
     const { name, value } = e.target;
@@ -83,7 +97,7 @@ export default function Register() {
       return;
     }
     const emailRegex = /^\S+@\S+\.\S+$/;
-    if (!emailRegex.test(data.email)) {
+    if (!emailRegex.test(data.email.trim())) {
       toast.error("Please enter a valid email address");
       return;
     }
@@ -95,7 +109,62 @@ export default function Register() {
   };
 
   const prevStep = () => {
-    setStep(1);
+    setStep((prev) => Math.max(1, prev - 1));
+  };
+
+  const requestVerificationCode = async ({ isResend = false } = {}) => {
+    const normalizedEmail = data.email.trim().toLowerCase();
+
+    if (!isResend && codeSentForEmail === normalizedEmail && resendCooldown > 0) {
+      setStep(3);
+      return;
+    }
+
+    if (isSendingCode) return;
+    setIsSendingCode(true);
+
+    try {
+      const response = await sendVerificationCode(
+        {
+          email: normalizedEmail,
+          username: data.username.trim(),
+        },
+        url
+      );
+
+      if (response.data.success) {
+        if (codeSentForEmail !== normalizedEmail || isResend) {
+          setVerificationCode("");
+        }
+        setCodeSentForEmail(normalizedEmail);
+        setResendCooldown(response.data.cooldownSeconds || 30);
+        toast.success(
+          isResend
+            ? "A new verification code has been sent to your email."
+            : "Verification code sent to your email."
+        );
+        setStep(3);
+      } else {
+        toast.error(response.data.message || "Failed to send verification code");
+      }
+    } catch (error) {
+      const retryAfter = error.response?.data?.retryAfter;
+      if (retryAfter) {
+        setResendCooldown(retryAfter);
+      }
+      if (error.response?.data?.message) {
+        toast.error(error.response.data.message);
+      } else {
+        toast.error("Failed to send verification code. Please try again.");
+      }
+    } finally {
+      setIsSendingCode(false);
+    }
+  };
+
+  const handleCodeChange = (e) => {
+    const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 6);
+    setVerificationCode(digitsOnly);
   };
 
   const registerHandler = async (event) => {
@@ -106,11 +175,20 @@ export default function Register() {
       return;
     }
 
+    if (step === 2) {
+      await requestVerificationCode();
+      return;
+    }
+
+    if (verificationCode.length !== 6) {
+      toast.error("Please enter the 6-digit verification code");
+      return;
+    }
+
     if (isSubmitting) return;
 
     setIsSubmitting(true);
     try {
-      // Build FormData to support optional profile image upload
       const formData = new FormData();
       formData.append("username", data.username.trim());
       formData.append("email", data.email.trim());
@@ -118,6 +196,7 @@ export default function Register() {
       formData.append("branch", data.branch);
       formData.append("graduationYear", data.graduationYear);
       formData.append("platforms", JSON.stringify(data.platforms));
+      formData.append("verificationCode", verificationCode);
 
       if (profileImageFile) {
         formData.append("profileImage", profileImageFile);
@@ -145,6 +224,15 @@ export default function Register() {
   return (
     <div className="register">
       <form onSubmit={registerHandler} className="register-form">
+        {/* Step Progress Indicator */}
+        <div className="signup-steps" aria-label="Signup progress">
+          {[1, 2, 3].map((stepNum) => (
+            <div
+              key={stepNum}
+              className={`signup-step-bar ${step >= stepNum ? "active" : ""}`}
+            />
+          ))}
+        </div>
 
         {step === 1 && (
           <>
@@ -332,9 +420,74 @@ export default function Register() {
             )}
 
             <div className="button-group">
-              <button type="button" className="secondary-btn" onClick={prevStep} disabled={isSubmitting}>Back</button>
-              <button type="submit" className="primary-btn" disabled={isSubmitting}>
-                {isSubmitting ? "Creating Account..." : "Create Account"}
+              <button type="button" className="secondary-btn" onClick={prevStep} disabled={isSendingCode}>
+                Back
+              </button>
+              <button type="submit" className="primary-btn" disabled={isSendingCode}>
+                {isSendingCode ? "Sending Code..." : "Send Code"}
+              </button>
+            </div>
+          </>
+        )}
+
+        {step === 3 && (
+          <>
+            <div className="verify-header">
+              <h2 className="form-title">Verify Your Email</h2>
+              <p className="verify-subtitle">
+                Enter the 6-digit verification code sent to <strong>{data.email.trim()}</strong>.
+              </p>
+            </div>
+
+            <div className="otp-input-wrapper">
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                name="verificationCode"
+                value={verificationCode}
+                onChange={handleCodeChange}
+                className="otp-input"
+                placeholder="000000"
+                maxLength={6}
+                autoFocus
+                required
+              />
+              <span className="verify-expiry-note">Code is valid for 10 minutes</span>
+            </div>
+
+            <div className="resend-row">
+              {resendCooldown > 0 ? (
+                <span className="resend-cooldown">
+                  Resend code in {resendCooldown}s
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="resend-btn"
+                  onClick={() => requestVerificationCode({ isResend: true })}
+                  disabled={isSendingCode}
+                >
+                  {isSendingCode ? "Sending..." : "Resend verification code"}
+                </button>
+              )}
+            </div>
+
+            <div className="button-group">
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={prevStep}
+                disabled={isSubmitting || isSendingCode}
+              >
+                Back
+              </button>
+              <button
+                type="submit"
+                className="primary-btn"
+                disabled={isSubmitting || verificationCode.length !== 6}
+              >
+                {isSubmitting ? "Creating..." : "Verify & Create"}
               </button>
             </div>
           </>

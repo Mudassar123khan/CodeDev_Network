@@ -7,6 +7,7 @@ import {
   getWelcomeEmailTemplate,
   getInterviewExperienceEmailTemplate,
   getProfileSyncedEmailTemplate,
+  getVerificationCodeEmailTemplate,
 } from "../templates/emails/index.js";
 
 // Ensure IPv4 first to avoid hanging on IPv6
@@ -241,13 +242,54 @@ export const sendWelcomeEmail = async ({
 
     return await sendBroadcastEmail({
       to,
-      subject,
+      subject: formattedSubject,
       text,
       html,
       replyTo: supportEmail,
     });
   } catch (error) {
     console.error("[MailService] Unexpected error sending welcome email:", error.message);
+    return false;
+  }
+};
+
+/**
+ * Sends a 6-digit email verification code during user signup
+ */
+export const sendVerificationCodeEmail = async ({
+  to,
+  username,
+  code,
+  expiresIn = "10 minutes",
+  appName = "CodeDev Network",
+}) => {
+  if (!to || !code) {
+    console.warn("[MailService] Recipient email and verification code are required.");
+    return false;
+  }
+
+  try {
+    const finalName = username || "Developer";
+    const clientUrl = (process.env.CLIENT_URL || "https://codedev-network-jmi.onrender.com").replace(/\/$/, "");
+    const supportEmail = process.env.ADMIN_EMAIL || "12mudassarkhan@gmail.com";
+
+    const { subject: formattedSubject, text, html } = getVerificationCodeEmailTemplate({
+      username: finalName,
+      code,
+      expiresIn,
+      clientUrl,
+      appName,
+    });
+
+    return await sendBroadcastEmail({
+      to,
+      subject: formattedSubject,
+      text,
+      html,
+      replyTo: supportEmail,
+    });
+  } catch (error) {
+    console.error("[MailService] Unexpected error sending verification email:", error.message);
     return false;
   }
 };

@@ -1,9 +1,70 @@
 import User from '../models/User.js';
+import EmailVerification from '../models/EmailVerification.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
-import { sendPasswordResetEmail, sendWelcomeEmail } from '../services/mail.service.js';
+import { sendPasswordResetEmail, sendVerificationCodeEmail, sendWelcomeEmail } from '../services/mail.service.js';
 import { uploadToCloudinary } from '../config/cloudinary.js';
+
+const VERIFICATION_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const VERIFICATION_RESEND_COOLDOWN_MS = 30 * 1000; // 30 seconds
+const MAX_VERIFICATION_ATTEMPTS = 5;
+
+const hashVerificationValue = (email, value) => {
+    return crypto.createHash('sha256').update(`${email}:${value}`).digest('hex');
+};
+
+const timingSafeHashMatch = (hashA, hashB) => {
+    if (!hashA || !hashB || hashA.length !== hashB.length) return false;
+    return crypto.timingSafeEqual(Buffer.from(hashA), Buffer.from(hashB));
+};
+
+const validateEmailVerificationRecord = async ({ email, verificationCode, verificationToken }) => {
+    const normalizedEmail = email.trim().toLowerCase();
+    const record = await EmailVerification.findOne({ email: normalizedEmail });
+
+    if (!record) {
+        return { valid: false, status: 400, message: "No verification code found for this email. Please request a new code." };
+    }
+
+    if (record.expiresAt <= new Date()) {
+        return { valid: false, status: 400, message: "Verification code has expired. Please request a new code." };
+    }
+
+    if (verificationToken) {
+        if (!record.verified || !record.verificationTokenHash) {
+            return { valid: false, status: 400, message: "Email verification is incomplete. Please verify your code again." };
+        }
+        const tokenHash = hashVerificationValue(normalizedEmail, String(verificationToken).trim());
+        if (!timingSafeHashMatch(tokenHash, record.verificationTokenHash)) {
+            return { valid: false, status: 400, message: "Invalid email verification token. Please verify again." };
+        }
+        return { valid: true, record };
+    }
+
+    if (verificationCode) {
+        if (record.attempts >= MAX_VERIFICATION_ATTEMPTS) {
+            return { valid: false, status: 429, message: "Too many failed attempts. Please request a new verification code." };
+        }
+
+        const trimmedCode = String(verificationCode).trim();
+        const codeHash = hashVerificationValue(normalizedEmail, trimmedCode);
+
+        if (!timingSafeHashMatch(codeHash, record.codeHash)) {
+            record.attempts += 1;
+            await record.save();
+            const remaining = MAX_VERIFICATION_ATTEMPTS - record.attempts;
+            const msg = remaining > 0
+                ? `Invalid verification code. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining.`
+                : "Too many failed attempts. Please request a new verification code.";
+            return { valid: false, status: remaining > 0 ? 400 : 429, message: msg };
+        }
+
+        return { valid: true, record };
+    }
+
+    return { valid: false, status: 400, message: "Email verification code is required." };
+};
 
 //login controller
 const login = async(req,res)=>{
@@ -68,10 +129,149 @@ const login = async(req,res)=>{
     }
 };
 
+// Send verification code on email before completing signup
+const sendVerificationCode = async (req, res) => {
+    try {
+        const { email, username } = req.body;
+
+        if (!email || !/^\S+@\S+\.\S+$/.test(String(email).trim())) {
+            return res.status(400).json({
+                success: false,
+                message: "Please provide a valid email address",
+            });
+        }
+
+        const normalizedEmail = String(email).trim().toLowerCase();
+        const trimmedUsername = username ? String(username).trim() : "";
+
+        const existingEmailUser = await User.findOne({ email: normalizedEmail });
+        if (existingEmailUser) {
+            return res.status(409).json({
+                success: false,
+                message: "An account with this email already exists",
+            });
+        }
+
+        if (trimmedUsername) {
+            const existingUsernameUser = await User.findOne({ username: trimmedUsername });
+            if (existingUsernameUser) {
+                return res.status(409).json({
+                    success: false,
+                    message: "Username is already taken",
+                });
+            }
+        }
+
+        const existingRecord = await EmailVerification.findOne({ email: normalizedEmail });
+        if (existingRecord && existingRecord.lastSentAt) {
+            const elapsedMs = Date.now() - existingRecord.lastSentAt.getTime();
+            if (elapsedMs < VERIFICATION_RESEND_COOLDOWN_MS) {
+                const retryAfter = Math.ceil((VERIFICATION_RESEND_COOLDOWN_MS - elapsedMs) / 1000);
+                return res.status(429).json({
+                    success: false,
+                    message: `Please wait ${retryAfter} seconds before requesting a new code`,
+                    retryAfter,
+                });
+            }
+        }
+
+        const code = crypto.randomInt(100000, 1000000).toString();
+        const codeHash = hashVerificationValue(normalizedEmail, code);
+        const now = new Date();
+        const expiresAt = new Date(now.getTime() + VERIFICATION_CODE_TTL_MS);
+
+        await EmailVerification.findOneAndUpdate(
+            { email: normalizedEmail },
+            {
+                email: normalizedEmail,
+                codeHash,
+                attempts: 0,
+                verified: false,
+                verificationTokenHash: null,
+                lastSentAt: now,
+                expiresAt,
+            },
+            { upsert: true, new: true, setDefaultsOnInsert: true }
+        );
+
+        const emailSent = await sendVerificationCodeEmail({
+            to: normalizedEmail,
+            username: trimmedUsername || "Developer",
+            code,
+            expiresIn: "10 minutes",
+        });
+
+        if (!emailSent) {
+            await EmailVerification.deleteOne({ email: normalizedEmail });
+            return res.status(500).json({
+                success: false,
+                message: "Failed to send verification code. Please try again later.",
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Verification code sent to your email.",
+            expiresInSeconds: VERIFICATION_CODE_TTL_MS / 1000,
+            cooldownSeconds: VERIFICATION_RESEND_COOLDOWN_MS / 1000,
+        });
+    } catch (err) {
+        console.error("Send verification code error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Internal Server Error",
+        });
+    }
+};
+
+// Verify email OTP code (optional standalone check returning a verification token)
+const verifyEmailCode = async (req, res) => {
+    try {
+        const { email, code } = req.body;
+
+        if (!email || !code) {
+            return res.status(400).json({
+                success: false,
+                message: "Email and verification code are required",
+            });
+        }
+
+        const normalizedEmail = String(email).trim().toLowerCase();
+        const validation = await validateEmailVerificationRecord({
+            email: normalizedEmail,
+            verificationCode: code,
+        });
+
+        if (!validation.valid) {
+            return res.status(validation.status).json({
+                success: false,
+                message: validation.message,
+            });
+        }
+
+        const verificationToken = crypto.randomBytes(32).toString("hex");
+        validation.record.verified = true;
+        validation.record.verificationTokenHash = hashVerificationValue(normalizedEmail, verificationToken);
+        await validation.record.save();
+
+        return res.status(200).json({
+            success: true,
+            message: "Email verified successfully",
+            verificationToken,
+        });
+    } catch (err) {
+        console.error("Verify email code error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Internal Server Error",
+        });
+    }
+};
+
 //register controller
 const register = async(req,res)=>{
     try{
-        const {username,email, password, branch, platforms, graduationYear}= req.body;
+        const {username,email, password, branch, platforms, graduationYear, verificationCode, verificationToken}= req.body;
 
         if(!username || !email || !password || !branch || !graduationYear){
             console.log("All fields are required");
@@ -81,11 +281,27 @@ const register = async(req,res)=>{
             });
         }
 
+        const trimmedUsername = String(username).trim();
+        const normalizedEmail = String(email).trim().toLowerCase();
+
         //checking if the user already registered or not
-        const exists =await User.findOne({$or:[{email},{username}]});
+        const exists =await User.findOne({$or:[{email: normalizedEmail},{username: trimmedUsername}]});
         if(exists){
             console.log("User already exists");
             return res.status(409).json({success:false, message:"User already registered"});
+        }
+
+        // Verify email code or verification token before uploading assets or creating user
+        const verificationResult = await validateEmailVerificationRecord({
+            email: normalizedEmail,
+            verificationCode,
+            verificationToken,
+        });
+        if (!verificationResult.valid) {
+            return res.status(verificationResult.status).json({
+                success: false,
+                message: verificationResult.message,
+            });
         }
 
         // Parse platforms if passed as string via FormData
@@ -119,16 +335,20 @@ const register = async(req,res)=>{
 
         //creating user in db
         const newUser =await User.create({
-            username,
-            email,
+            username: trimmedUsername,
+            email: normalizedEmail,
             password:hashedPassword,
             branch,
             graduationYear,
             profileImage: profileImageUrl,
+            isEmailVerified: true,
             platforms:{
                 ...parsedPlatforms
             }
         });
+
+        // Clean up used verification record
+        await EmailVerification.deleteOne({ _id: verificationResult.record._id });
 
         //creating jwt token
         const token = jwt.sign(
@@ -159,7 +379,8 @@ const register = async(req,res)=>{
                 role: newUser.role,
                 branch: newUser.branch,
                 graduationYear: newUser.graduationYear,
-                profileImage: newUser.profileImage || ""
+                profileImage: newUser.profileImage || "",
+                isEmailVerified: true,
             },
         });
 
@@ -466,4 +687,4 @@ const resetPassword = async (req, res) => {
     }
 };
 
-export { login, register, logout, getUser, adminLogin, adminRegister, forgotPassword, resetPassword };
+export { login, register, sendVerificationCode, verifyEmailCode, logout, getUser, adminLogin, adminRegister, forgotPassword, resetPassword };

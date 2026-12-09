@@ -87,6 +87,10 @@ const UserSchema = new Schema({
         default: "",
         trim: true
     },
+    isEmailVerified: {
+        type: Boolean,
+        default: false
+    },
 },
 
     {
